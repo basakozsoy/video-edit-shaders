@@ -15,7 +15,7 @@ The 51-second film plays each clip, wipes to the selection matte the shader comp
 In Claude Code, an account with access to the repository can install the plugin with these commands.
 
 ```text
-/plugin marketplace add basakozsoy/shader-edit-skills
+/plugin marketplace add basakozsoy/video-edit-shaders
 /plugin install shader-video-editing@shader-video-editing
 ```
 
