@@ -107,6 +107,8 @@ async function frame(b64, n, time, phase, quality, png) {
   bindUniforms(progImg, n, time, phase, st);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.finish();
+  const err = gl.getError();
+  if (gl.isContextLost() || err) throw new Error('WebGL ' + (gl.isContextLost() ? 'context lost' : 'error ' + err) + ' at frame ' + n);
   const c = document.getElementById('c');
   return (png ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', quality)).split(',')[1];
 }
@@ -199,7 +201,7 @@ def main():
                     open(f"{a.out}_{i:03d}.png", "wb").write(base64.b64decode(out))
                     st = pg.evaluate("readState()")
                     if st:
-                        print("state texel 0 @", i, [round(v, 4) for v in st[:4]], flush=True)
+                        print("state @", i, [[round(v, 4) for v in st[k:k + 4]] for k in range(0, min(len(st), 4 * sw), 4)], flush=True)
             elif i >= lo:
                 ff.stdin.write(base64.b64decode(out))
             if i % 20 == 0:

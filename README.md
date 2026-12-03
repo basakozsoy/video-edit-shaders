@@ -1,6 +1,6 @@
 # Shader Edit Skills
 
-A reusable agent skill for editing video clips with WebGL2 fragment shaders. Each frame is a texture; a shader selects the subject, changes its lighting, optics and material on the GPU, and tracks it in a state buffer when it moves. The included studio contains five localized edits and one whole-frame operator with eleven styles.
+A reusable agent skill for editing video clips with WebGL2 fragment shaders. Each frame is a texture; a shader selects the subject, changes its lighting, optics and material on the GPU, and a state buffer tracks it and measures the clip so the result matches it. The included studio contains five localized edits and one whole-frame operator with eleven styles.
 
 ![Six shader-rendered video edits](examples/six-video-edits.jpg)
 

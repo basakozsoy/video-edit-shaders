@@ -5,6 +5,7 @@
 // get longer and slower toward the camera, darker where the view is steep, with the water's own colour
 // underneath. The reflection is the footage, so curtains, birds and clouds move in it.
 // The water rises over the first part of the clip: wet stone first, then a mirror.
+// Reads flooded-square.state.glsl: the sky's colour and grain and the plate's black, for the water's own colour.
 // Sources for the retained library routines (Shader Skills, MIT):
 // - shader-skills/skills/shader-art-coding/glsl/common.glsl:
 //     TAU
@@ -185,7 +186,7 @@ const float FS_RISE_END = 0.45;       // fraction of the clip by which the water
 const float FS_RIPPLE = 0.011;        // displacement of the reflection, p units, at the bottom of the frame
 const float FS_REFLECT_FAR = 0.92;    // mirror strength at the far shore (grazing view)
 const float FS_REFLECT_NEAR = 0.62;   // and at the bottom of the frame
-const vec3 FS_WATER = vec3(0.020, 0.030, 0.028);   // what the water shows where it does not reflect, linear
+const float FS_SKY_IN_WATER = 0.045;  // how much of the measured sky the water body scatters back
 
 vec3 fs_plateLod(vec2 uv, float lod) { return fs_srgbToLinear(textureLod(uPlate, uv, lod).rgb); }
 float fs_waterlineY() { return uSize.y * (1.0 - FS_WATERLINE_PX / FS_PLATE.y); }   // in fragCoord units
@@ -200,6 +201,14 @@ vec2 fs_rippleAt(vec2 fragCoord, float d) {
     float c = fs_fbm(vec3(q * vec2(0.5, 1.4) - 3.0, 0.25 * uTime), 3, 2.01, 0.5);
     return vec2(0.6 * a + 0.3 * b, a + 0.5 * b + 0.8 * c);
 }
+
+// New pixels get the grain measured on the plate, clumped a little like the plate's own.
+float fs_grain(vec2 fragCoord, float sigma) {
+    vec2 g = fragCoord / 1.7 + float(uFrame) * vec2(37.0, 17.0);
+    return sigma * (fs_gradientNoise(g) * 1.6 + (fs_hash12(fragCoord + float(uFrame) * 13.0) - 0.5) * 1.2);
+}
+// What the water shows where it does not reflect: the plate's own black, plus a little of its sky.
+vec3 fs_waterColour() { return stateAt(1).rgb + stateAt(0).rgb * FS_SKY_IN_WATER; }
 
 float fs_rise() { return smoothstep(0.0, FS_RISE_END, uPhase); }
 
@@ -224,10 +233,11 @@ vec3 material(vec2 uv, vec3 src, float phase) {
     vec3 refl = 0.5 * fs_plateLod(m * px, blur) + 0.25 * fs_plateLod((m + vec2(0.0, 3.0 + 9.0 * d)) * px, blur + 0.5)
               + 0.25 * fs_plateLod((m - vec2(0.0, 2.0 + 6.0 * d)) * px, blur + 0.5);
     float fres = mix(FS_REFLECT_FAR, FS_REFLECT_NEAR, smoothstep(0.0, 1.0, d));
-    vec3 water = FS_WATER * (1.0 + 0.6 * slope.y) + refl * fres;
+    vec3 water = fs_waterColour() * (1.0 + 0.6 * slope.y) + refl * fres;
     water *= 1.0 - 0.35 * exp(-d * 60.0);                             // contact shadow under the walls
     // rising: the stone darkens and takes a sheen before the water closes over it
     vec3 wet = src * 0.55 + refl * 0.18;
     float cover = smoothstep(0.25, 0.85, amount + 0.25 * (0.5 - d) + 0.10 * fs_fbm(fragCoord * 0.012, 3));
-    return fs_linearToSrgb(mix(mix(src, wet, smoothstep(0.0, 0.3, amount)), water, cover));
+    // the reflection is read from blurred mips, which have lost the plate's grain: put the measured grain back
+    return fs_linearToSrgb(mix(mix(src, wet, smoothstep(0.0, 0.3, amount)), water, cover)) + fs_grain(fragCoord, stateAt(0).a) * cover;
 }

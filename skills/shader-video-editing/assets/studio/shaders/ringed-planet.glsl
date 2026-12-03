@@ -202,6 +202,10 @@ const float RP_RING_OUTER = 2.30;
 const float RP_RING_TILT = 0.33;      // sine of the ring plane's tilt toward the viewer
 const float RP_RING_ROLL = -0.24;     // roll of the whole system on screen, radians
 const vec3 RP_LIGHT = normalize(vec3(-0.55, 0.35, 0.76));   // direction to the sun, +z toward the viewer
+const float RP_EXPOSURE = 0.90;       // lit side relative to the moon's measured peak
+const float RP_GLARE = 4.6;           // radius of the moon's own glare to paint out, in moon radii
+const float RP_SKYLIGHT = 0.9;        // skylight on the night side, relative to the measured airlight
+const float RP_VEIL = 0.12;           // share of the planet's light the air takes on the way
 const vec3 RP_BAND_A = vec3(0.86, 0.80, 0.66);
 const vec3 RP_BAND_B = vec3(0.52, 0.60, 0.74);
 
@@ -226,24 +230,16 @@ float rp_ringDensity(float r) {
     return inside * lanes * gap * (0.55 + 0.45 * rp_fbm(vec2(r * 9.0, 1.7), 3));
 }
 
-float selection(vec2 uv) {
-    vec2 fragCoord = pixel(uv);
-    float px;
-    vec2 q = rp_planetFrame(fragCoord, px);
-    float disc = 1.0 - smoothstep(1.0 - px, 1.0 + px, length(q));
-    float ring = step(0.002, rp_ringDensity(length(vec2(q.x, q.y / RP_RING_TILT))));
-    return max(disc, ring);
-}
+// What the state pass measured on the plate.
+vec4 rp_air() { return stateAt(1); }                         // rgb airlight, a grain sigma (display)
+float rp_limbPx() { return clamp(stateAt(2).x, 1.0, 3.0); }  // how soft the camera drew the moon's edge
+vec3 rp_lightTint() { return stateAt(3).rgb; }
 
-vec3 material(vec2 uv, vec3 src, float phase) {
-    vec2 fragCoord = pixel(uv);
-    src = rp_srgbToLinear(src);
-    float px;
-    vec2 q = rp_planetFrame(fragCoord, px);
+// Light leaving the planet and its rings toward the camera at planet-frame position q, before any air.
+// key is the sun as this camera would record it, ambient the skylight on the night side. a = coverage of the pixel.
+vec4 rp_radiance(vec2 q, float px, vec3 key, vec3 ambient) {
     float r2 = dot(q, q);
     float disc = 1.0 - smoothstep(1.0 - px, 1.0 + px, sqrt(r2));
-    vec3 col = src;
-
     // The ring plane, tilted toward the viewer: screen y is foreshortened by RING_TILT.
     vec2 rp = vec2(q.x, q.y / RP_RING_TILT);
     float rr = length(rp);
@@ -253,11 +249,10 @@ vec3 material(vec2 uv, vec3 src, float phase) {
     float along = dot(ringPos, RP_LIGHT);
     float miss = length(ringPos - along * RP_LIGHT);
     float ringLit = along > 0.0 ? 1.0 : smoothstep(0.92, 1.06, miss);
-    vec3 ringCol = mix(vec3(0.78, 0.72, 0.60), vec3(0.60, 0.66, 0.78), 0.5 + 0.5 * sin(rr * 7.0)) * (0.10 + 0.75 * ringLit);
+    vec3 ringCol = mix(vec3(0.78, 0.72, 0.60), vec3(0.60, 0.66, 0.78), 0.5 + 0.5 * sin(rr * 7.0)) * (0.5 * ambient + 0.80 * ringLit * key);
     bool ringInFront = q.y < 0.0;   // the near half of the rings passes in front of the planet
-
-    if (!ringInFront) col = mix(col, ringCol, dens * 0.92);
-
+    vec4 acc = vec4(0.0);
+    if (!ringInFront) acc = vec4(ringCol, 1.0) * dens * 0.92;
     if (disc > 0.0) {
         vec3 n = vec3(q, sqrt(max(1.0 - r2, 0.0)));
         // bands follow latitude in the planet's own frame, sheared by slow zonal winds
@@ -273,11 +268,54 @@ vec3 material(vec2 uv, vec3 src, float phase) {
         float denom = dot(RP_LIGHT, planeN);
         float hit = -dot(n, planeN) / (abs(denom) > 1e-3 ? denom : 1e-3);
         float shadow = hit > 0.0 ? rp_ringDensity(length(n + RP_LIGHT * hit)) : 0.0;
-        vec3 planet = albedo * (0.035 + 0.95 * lit * (1.0 - 0.75 * shadow));
+        vec3 planet = albedo * (ambient + 0.95 * lit * (1.0 - 0.75 * shadow) * key);
         planet *= 0.72 + 0.28 * n.z;                                         // limb darkening
-        planet += vec3(0.35, 0.55, 0.9) * 0.10 * pow(1.0 - n.z, 3.0) * lit;  // thin blue limb haze
-        col = mix(col, planet, disc);
+        acc = mix(acc, vec4(planet, 1.0), disc);
     }
-    if (ringInFront) col = mix(col, ringCol, dens * 0.92);
-    return rp_linearToSrgb(col);
+    if (ringInFront) acc = mix(acc, vec4(ringCol, 1.0), dens * 0.92);
+    return acc;
+}
+
+float selection(vec2 uv) {
+    vec2 fragCoord = pixel(uv);
+    float px;
+    vec2 q = rp_planetFrame(fragCoord, px);
+    float soft = px * rp_limbPx();
+    float disc = 1.0 - smoothstep(1.0 - 1.5 * soft, 1.0 + 1.5 * soft, length(q));
+    float ring = 0.0;
+    for (int i = 0; i < 4; i++) {                                // the rings, grown by the same softness
+        vec2 o = soft * vec2(i < 2 ? 1.0 : -1.0, i % 2 == 0 ? 1.0 : -1.0);
+        ring = max(ring, step(0.002, rp_ringDensity(length(vec2(q.x + o.x, (q.y + o.y) / RP_RING_TILT)))));
+    }
+    return max(disc, ring);
+}
+
+vec3 material(vec2 uv, vec3 src, float phase) {
+    vec2 fragCoord = pixel(uv);
+    src = rp_srgbToLinear(src);
+    float px;
+    vec2 q = rp_planetFrame(fragCoord, px);
+    // 1. Sharpness: the planet is drawn through the same lens as the moon. Average it over the measured limb width.
+    float soft = px * rp_limbPx();
+    // 2. Exposure and colour: the lit side is as bright as this camera saw the moon, in the moon's own colour.
+    //    The night side is lit by the sky around it.
+    vec4 air = rp_air();
+    vec3 key = rp_lightTint() * min(stateAt(2).y, 1.0) * RP_EXPOSURE, ambient = air.rgb * RP_SKYLIGHT;
+    vec4 light = vec4(0.0);
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++)
+        light += rp_radiance(q + 0.5 * soft * vec2(i, j), px, key, ambient) * (i == 0 && j == 0 ? 4.0 : (i == 0 || j == 0 ? 2.0 : 1.0));
+    light /= 16.0;
+    // 3. Air: the planet is behind the same haze as the moon. Its light is added to the sky, so the night side
+    //    is the colour of the sky, not black. Under the moon's glare the sky is the ring of air measured around it.
+    float underDisc = 1.0 - smoothstep(1.0 - 1.5 * soft, 1.0 + 1.5 * soft, length(q));
+    // only the moon and its tight glare are painted out; the wide halo is haze in front of the planet and stays
+    float moonGlare = 1.0 - smoothstep(RP_GLARE * 0.45, RP_GLARE, length(q) * RP_PLANET_SCALE);
+    vec3 sky = mix(src, air.rgb, moonGlare * underDisc);
+    vec3 col = sky + light.rgb * (1.0 - RP_VEIL);
+    vec3 enc = rp_linearToSrgb(col);
+    // 4. Grain: new pixels get the grain measured in the sky beside them, clumped like the plate's.
+    vec2 g = fragCoord / 1.7 + float(uFrame) * vec2(37.0, 17.0);
+    float grain = rp_gradientNoise(g) * 1.6 + (rp_hash12(fragCoord + float(uFrame) * 13.0) - 0.5) * 1.2;
+    enc += air.a * grain * max(light.a, underDisc);
+    return enc;
 }

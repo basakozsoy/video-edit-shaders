@@ -5,6 +5,7 @@
 // edge, fine vertical rays, green below and violet above, drifting slowly. Under the waterline the same
 // curtains are looked up mirrored and broken by ripples, so the lake reflects them.
 // Because the key excludes the silhouettes, the curtains sit behind the trees without any masking by hand.
+// Reads aurora.state.glsl: the softness of the tree line and the sky's peak, so the light is drawn like the plate.
 // Sources for the retained library routines (Shader Skills, MIT):
 // - shader-skills/skills/shader-art-coding/glsl/common.glsl:
 //     TAU
@@ -186,6 +187,7 @@ const float AU_WATERLINE_PX = 392.0;  // mirror axis of the lake, plate pixels f
 const float AU_SKY_LO = 0.004;        // linear luminance: silhouettes below, sky and water above
 const float AU_SKY_HI = 0.020;
 const float AU_BRIGHTNESS = 0.85;
+const float AU_HEADROOM = 5.0;        // the aurora may reach this multiple of the sky's measured peak
 const float AU_REFLECTION = 0.55;     // how much of the aurora the water returns
 const vec3 AU_GREEN = vec3(0.10, 1.00, 0.42);
 const vec3 AU_VIOLET = vec3(0.55, 0.16, 0.95);
@@ -232,6 +234,17 @@ vec3 au_auroraAt(vec2 fragCoord) {
     return AU_BRIGHTNESS * AU_REFLECTION * 0.5 * a;
 }
 
+// The aurora as this camera would record it: as soft as the plate's own edges, and never far brighter than its sky.
+vec3 au_recorded(vec2 fragCoord) {
+    vec4 plate = stateAt(0);
+    float soft = 0.5 * clamp(plate.x, 1.0, 4.0);
+    vec3 a = vec3(0.0);
+    for (int i = 0; i < 4; i++) a += au_auroraAt(fragCoord + soft * vec2(i < 2 ? 1.0 : -1.0, i % 2 == 0 ? 1.0 : -1.0));
+    a *= 0.25;
+    float cap = AU_HEADROOM * max(plate.y, 0.02);
+    return a / (1.0 + au_luminance(a) / cap);
+}
+
 float selection(vec2 uv) {
     vec2 fragCoord = pixel(uv);
     float key = au_skyKey(fragCoord / uSize);
@@ -242,6 +255,6 @@ float selection(vec2 uv) {
 vec3 material(vec2 uv, vec3 src, float phase) {
     vec2 fragCoord = pixel(uv);
     src = au_srgbToLinear(src);
-    vec3 col = src + au_auroraAt(fragCoord);
+    vec3 col = src + au_recorded(fragCoord);
     return au_linearToSrgb(col / (1.0 + 0.35 * max(col.g - 0.8, 0.0)));           // keep the brightest green from clipping
 }

@@ -5,6 +5,7 @@
 // follows the leaves as they move.
 // material(): each leaf keeps its own lightness and gets an autumn hue: yellow where it is bright, orange to
 // red where it is dark, varied in clumps. The change spreads through the crown in patches over the clip.
+// Reads autumn-tree.state.glsl: the cast of the light and the chroma of the green leaves, measured on the plate.
 // Sources for the retained library routines (Shader Skills, MIT):
 // - shader-skills/skills/shader-art-coding/glsl/common.glsl:
 //     TAU
@@ -206,7 +207,8 @@ const float AT_CHROMA_HI = 0.050;
 const float AT_HUE_YELLOW = 1.52;     // autumn hues: bright leaves
 const float AT_HUE_RED = 0.88;        // and dark ones
 const float AT_CHROMA_GAIN = 1.5;
-const float AT_CHROMA_MIN = 0.065;    // dull leaves are lifted to at least this
+const float AT_CHROMA_FLOOR = 1.0;    // dull leaves are lifted to this multiple of the measured leaf chroma
+const float AT_CHROMA_CEIL = 2.4;     // and none goes beyond this multiple
 const float AT_TURN_END = 0.78;       // fraction of the clip by which the whole crown has turned
 
 vec3 at_plateLod(vec2 uv, float lod) { return at_srgbToLinear(textureLod(uPlate, uv, lod).rgb); }
@@ -252,8 +254,12 @@ vec3 material(vec2 uv, vec3 src, float phase) {
     float fine = 0.5 + 0.5 * at_gradientNoise(p * 60.0 + 11.0);         // leaf to leaf
     float warm = clamp(0.80 - 1.05 * smoothstep(0.28, 0.75, lab.x) + 1.5 * (clump - 0.5) + 0.35 * (fine - 0.5), 0.0, 1.0);
     float hue = mix(AT_HUE_YELLOW, AT_HUE_RED, warm);
-    float c = max(chroma * AT_CHROMA_GAIN, AT_CHROMA_MIN * smoothstep(0.12, 0.35, lab.x));
-    c = min(c * mix(1.0, 1.15, warm), 0.155);
+    // saturation is scaled from the green being replaced, as the state pass measured it on this plate
+    vec4 plate = stateAt(0);
+    float c = max(chroma * AT_CHROMA_GAIN, AT_CHROMA_FLOOR * plate.z * smoothstep(0.12, 0.35, lab.x));
+    c = min(c * mix(1.0, 1.15, warm), AT_CHROMA_CEIL * plate.z);
     float L = lab.x * mix(1.04, 0.90, warm);                         // red leaves read darker than yellow ones
-    return at_linearToSrgb(max(at_oklabToLinearSrgb(vec3(L, c * cos(hue), c * sin(hue))), 0.0));
+    // the new colour sits under the same light: add the cast measured on the overcast sky, as much as the leaf is lit
+    vec2 ab = c * vec2(cos(hue), sin(hue)) + plate.xy * L;
+    return at_linearToSrgb(max(at_oklabToLinearSrgb(vec3(L, ab)), 0.0));
 }

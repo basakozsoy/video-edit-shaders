@@ -1,6 +1,7 @@
 // soap-bubble.glsl — Thin-film soap bubble drawn over the tracked red balloon.
 // Prompt: "turn the balloon into a soap bubble". Phase parameter: position in the clip (0..1), unused here.
-// Reads state texel 0 (soap-bubble.state.glsl): the tracked balloon, centre.xy and radius in p-space.
+// Reads state texel 0 (soap-bubble.state.glsl): the tracked balloon, centre.xy and radius in p-space, and
+// texels 1 and 2: the sky's grain, the width of the balloon's edge and the plate's peak luminance.
 // selection(): a disc around the tracked centre, wide enough to take the basket with it.
 // material(): the sky with the balloon removed, then a soap film over it: a thin-film interference colour that
 // drains and swirls, stronger toward the rim; a curved reflection of the sky and the hills; two soft glints.
@@ -195,7 +196,7 @@ vec3 sb_linearToSrgb(vec3 c) {
 }
 
 // --- Soap bubble ---
-const float SB_ERASE = 1.90;        // radius of the patch that removes balloon and basket, in balloon radii
+const float SB_ERASE = 1.90;        // radius of the erased that removes balloon and basket, in balloon radii
 const float SB_BUBBLE = 1.18;       // bubble radius in balloon radii
 const float SB_FILM_NM_TOP = 140.0; // film thickness at the top of the bubble, nanometres (it drains downward)
 const float SB_FILM_NM_BOTTOM = 720.0;
@@ -211,7 +212,7 @@ vec3 sb_plateLod(vec2 p, float lod) {
     return sb_srgbToLinear(textureLod(uPlate, uv, lod).rgb);
 }
 
-// Plate with the balloon removed: inside the patch, interpolate from a ring just outside it.
+// Plate with the balloon removed: inside the erased, interpolate from a ring just outside it.
 vec3 sb_cleanPlate(vec2 p, vec2 centre, float radius) {
     vec2 q = p - centre;
     float inside = 1.0 - smoothstep(radius * 1.03, radius * 1.30, length(q));
@@ -228,6 +229,14 @@ vec3 sb_cleanPlate(vec2 p, vec2 centre, float radius) {
     }
     return mix(sb_plate(p), acc / wsum, inside);
 }
+
+// New pixels get the grain measured on the plate, clumped a little like the plate's own.
+float sb_grain(vec2 fragCoord, float sigma) {
+    vec2 g = fragCoord / 1.7 + float(uFrame) * vec2(37.0, 17.0);
+    return sigma * (sb_gradientNoise(g) * 1.6 + (sb_hash12(fragCoord + float(uFrame) * 13.0) - 0.5) * 1.2);
+}
+float sb_edgePx() { return clamp(stateAt(2).x, 1.0, 3.0); }   // how soft the camera drew the balloon's edge
+float sb_peak() { return clamp(stateAt(1).r, 0.2, 1.0); }      // the plate's own white
 
 vec3 sb_tracked() {
     vec4 s = stateAt(0);
@@ -258,11 +267,15 @@ vec3 material(vec2 uv, vec3 src, float phase) {
     float ang = atan(q.y, q.x);
     q /= 1.0 + SB_WOBBLE * sin(3.0 * ang + 2.1 * uTime) + 0.6 * SB_WOBBLE * sin(5.0 * ang - 3.3 * uTime);
     float r = length(q);
-    float edge = px / (t.z * SB_BUBBLE);
+    float edge = sb_edgePx() * px / (t.z * SB_BUBBLE);        // the bubble's rim is as soft as the balloon's was
     float disc = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
 
     vec3 behind = sb_cleanPlate(p, t.xy, t.z * SB_ERASE);
-    if (disc <= 0.0) return sb_linearToSrgb(behind);
+    // the erased erased is interpolated from blurred sky, so it has lost the plate's grain: put the measured grain back
+    float erased = 1.0 - smoothstep(SB_ERASE * 1.03, SB_ERASE * 1.30, length(p - t.xy) / t.z);
+    float grain = sb_grain(fragCoord, stateAt(1).a);
+    behind = mix(src, behind, smoothstep(0.0, 0.02, erased));            // outside the patch the plate itself, untouched
+    if (disc <= 0.0) return sb_linearToSrgb(behind) + grain * erased;
 
     vec3 n = vec3(q, sqrt(max(1.0 - r * r, 0.0)));
     // a bubble barely bends what is behind it; only near the rim does the view shift
@@ -275,13 +288,17 @@ vec3 material(vec2 uv, vec3 src, float phase) {
 
     // reflection: up-facing film sees the sky, down-facing film sees the hills, squeezed toward the rim
     vec3 dir = reflect(vec3(0.0, 0.0, -1.0), n);
-    vec3 env = sb_plateLod(vec2(t.x + 1.3 * dir.x, mix(-0.75, 0.85, 0.5 + 0.5 * dir.y)), 3.5);
+    vec2 envAt = vec2(t.x + 1.3 * dir.x, mix(-0.75, 0.85, 0.5 + 0.5 * dir.y));
+    vec3 env = sb_plateLod(envAt, 3.5);
+    // the film must not reflect the balloon it replaces: near the erased patch, reflect the cleaned plate instead
+    float nearPatch = 1.0 - smoothstep(SB_ERASE, 1.6 * SB_ERASE, length(envAt - t.xy) / t.z);
+    env = mix(env, sb_cleanPlate(envAt, t.xy, t.z * SB_ERASE), nearPatch);
     float fres = 0.05 + 0.95 * pow(1.0 - n.z, 2.2);
 
     vec3 col = through * (1.0 - 0.55 * fres) + env * mix(vec3(1.0), 2.2 * film, 0.75) * fres * 1.25;
     col += film * 0.05 * (1.0 - fres);                                   // faint colour across the face
     // two soft glints from the bright sky, one on the near skin and its twin on the far one
-    col += vec3(1.0, 0.98, 0.95) * 0.8 * exp(-sb_dot2(q - vec2(-0.42, 0.48)) / 0.012);
-    col += vec3(1.0, 0.98, 0.95) * 0.3 * exp(-sb_dot2(q - vec2(0.36, -0.44)) / 0.02);
-    return sb_linearToSrgb(mix(behind, min(col, vec3(1.0)), disc));
+    col += vec3(1.0, 0.98, 0.95) * 0.8 * sb_peak() * exp(-sb_dot2(q - vec2(-0.42, 0.48)) / 0.012);
+    col += vec3(1.0, 0.98, 0.95) * 0.3 * sb_peak() * exp(-sb_dot2(q - vec2(0.36, -0.44)) / 0.02);
+    return sb_linearToSrgb(mix(behind, min(col, vec3(sb_peak())), disc)) + grain * max(erased, disc);
 }
