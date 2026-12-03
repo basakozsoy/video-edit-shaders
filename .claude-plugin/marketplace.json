@@ -1,0 +1,14 @@
+{
+  "name": "shader-video-editing",
+  "owner": {
+    "name": "basakozsoy"
+  },
+  "plugins": [
+    {
+      "name": "shader-video-editing",
+      "source": "./",
+      "description": "Localized video editing with WebGL2 fragment shaders and a GPU state pass."
+    }
+  ],
+  "description": "A shader video-editing skill for Claude Code."
+}

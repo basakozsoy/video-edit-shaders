@@ -1,0 +1,9 @@
+{
+  "name": "shader-video-editing",
+  "version": "0.1.0",
+  "description": "Localized video editing with WebGL2 fragment shaders and a GPU state pass.",
+  "author": {
+    "name": "basakozsoy"
+  },
+  "repository": "https://github.com/basakozsoy/shader-edit-skills"
+}

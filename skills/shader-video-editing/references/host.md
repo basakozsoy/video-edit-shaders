@@ -1,0 +1,11 @@
+# WebGL2 host contract
+
+All paths below are relative to `assets/studio/`. `tools/render.py` runs one operator over a clip in headless WebGL2 and writes a video or lossless stills to `renders/`.
+
+- `shaders/common.glsl` exposes `plate(uv)`, `pixel(uv)`, `stateAt(i)`, the plate size `uSize`, `uTime` in seconds, `uFrame` and `uPhase`, the position in the clip from 0 to 1. Working UVs start at the top left. The plate is sRGB-encoded and mipmapped, so `textureLod(uPlate, ...)` gives blurred reads.
+- `shaders/composite.glsl` applies mix and selection exactly once and returns the original sample on zero mix or zero selection. Keep color conversion inside the material. Leave untouched source pixels on the direct path.
+- `shaders/<name>.state.glsl` is optional. It implements `vec4 update(ivec2 texel)` and is rendered into an RGBA32F buffer before the composite on every frame from frame 0. Its first line carries the size, `@state 4x1`. `stateAt(i)` returns the previous frame's texel in the state pass and the current one in the operator. The shipped trackers keep `(centre.x, centre.y, radius, valid)` in texel 0 and run a few mean-shift iterations from the previous value.
+- `originals/` holds each source clip beside a `.json` with the endpoint and prompt that produced it. `render.py` pairs `shaders/<name>.glsl` with `originals/<name>.mp4` unless `-i` names another clip.
+- `--view matte` writes the selection, `--view wipe` the base beside the edit, `--mix` sets the strength, and `--define NAME=VALUE` sets a macro for an operator with compile-time variants.
+
+For GPU validation, `tools/verify.py` compiles each operator and state pass, captures the base, edit, matte and a zero-mix render at the same frame, and compares decoded RGB values. An operator that selects the whole frame on purpose says so with `@whole-frame` in its header. See the repository README for runnable commands.
